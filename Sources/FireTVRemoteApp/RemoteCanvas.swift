@@ -1,5 +1,6 @@
 import SwiftUI
 import FireTVCore
+import FireTVIPC
 
 /// Vector-drawn Fire TV (Alexa Voice) remote. Design space: 100 x 380 units.
 struct RemoteCanvas: View {
@@ -19,7 +20,8 @@ struct RemoteCanvas: View {
     static func button(for edge: Edge) -> RemoteButton {
         switch edge { case .top: return .up; case .bottom: return .down; case .leading: return .left; case .trailing: return .right }
     }
-    static let spots: [Spot] = [
+    /// Keys shared by every supported remote.
+    static let commonSpots: [Spot] = [
         Spot(b: .power, x: 20, y: 24, w: 14, h: 14, shape: .circle, symbol: "power"),
         Spot(b: .mic, x: 50, y: 24, w: 16, h: 16, shape: .circle, symbol: "mic.fill"),
         // D-pad wedges share the ring's centre; the wedge shape picks its quadrant.
@@ -34,6 +36,9 @@ struct RemoteCanvas: View {
         Spot(b: .rewind, x: 22, y: 182, w: 18, h: 18, shape: .circle, symbol: "backward.fill"),
         Spot(b: .playPause, x: 50, y: 182, w: 18, h: 18, shape: .circle, symbol: "playpause.fill"),
         Spot(b: .fastForward, x: 78, y: 182, w: 18, h: 18, shape: .circle, symbol: "forward.fill"),
+    ]
+    /// Fire TV Voice Remote (3rd Gen): volume column with TV key and A1–A4 app buttons.
+    static let thirdGenSpots: [Spot] = commonSpots + [
         Spot(b: .volumeUp, x: 22, y: 216, w: 18, h: 18, shape: .circle, symbol: "plus"),
         Spot(b: .mute, x: 50, y: 216, w: 18, h: 18, shape: .circle, symbol: "speaker.slash.fill"),
         Spot(b: .tv, x: 78, y: 216, w: 18, h: 18, shape: .circle, symbol: "tv"),
@@ -43,16 +48,27 @@ struct RemoteCanvas: View {
         Spot(b: .a3, x: 30, y: 326, w: 34, h: 16, shape: .pill, symbol: nil),
         Spot(b: .a4, x: 70, y: 326, w: 34, h: 16, shape: .pill, symbol: nil),
     ]
+    /// Fire TV Voice Remote (2nd Gen): no TV key or app buttons; volume and mute sit in the centre column.
+    static let secondGenSpots: [Spot] = commonSpots + [
+        Spot(b: .volumeUp, x: 50, y: 216, w: 18, h: 18, shape: .circle, symbol: "plus"),
+        Spot(b: .volumeDown, x: 50, y: 246, w: 18, h: 18, shape: .circle, symbol: "minus"),
+        Spot(b: .mute, x: 50, y: 284, w: 18, h: 18, shape: .circle, symbol: "speaker.slash.fill"),
+    ]
+    /// Unknown or not-yet-connected remotes fall back to the 3rd Gen layout.
+    static func spots(for model: FireTVRemoteModel?) -> [Spot] {
+        model?.hasAppButtons == false ? secondGenSpots : thirdGenSpots
+    }
 
     var body: some View {
         GeometryReader { geo in
             let pad: CGFloat = 28
             let s = min((geo.size.width - 2 * pad) / Self.bodyW, (geo.size.height - 2 * pad) / Self.bodyH)
+            let spots = Self.spots(for: ctl.connectedModel)
             ZStack {
                 RemoteBody(scale: s)
                 // D-pad visuals are drawn without their own pointer handling;
                 // one ring-shaped hit area below decides which edge is hovered.
-                ForEach(Self.spots.filter { $0.shape.dpadEdge != nil }, id: \.b) { spot in
+                ForEach(spots.filter { $0.shape.dpadEdge != nil }, id: \.b) { spot in
                     RemoteKey(spot: spot, s: s, externalHover: hoveredDpadEdge == spot.shape.dpadEdge)
                         .position(x: spot.x * s, y: spot.y * s)
                         .allowsHitTesting(false)
@@ -62,7 +78,7 @@ struct RemoteCanvas: View {
                 }
                 .position(x: Self.dpadC.x * s, y: Self.dpadC.y * s)
                 // Everything else, including OK (which must sit above the ring hit area).
-                ForEach(Self.spots.filter { $0.shape.dpadEdge == nil }, id: \.b) { spot in
+                ForEach(spots.filter { $0.shape.dpadEdge == nil }, id: \.b) { spot in
                     RemoteKey(spot: spot, s: s)
                         .position(x: spot.x * s, y: spot.y * s)
                 }
