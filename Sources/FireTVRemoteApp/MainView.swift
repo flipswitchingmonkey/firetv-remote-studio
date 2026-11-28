@@ -30,6 +30,9 @@ struct MainView: View {
         .overlay(alignment: .bottom) { Toasts() }
         .onChange(of: ctl.lastPressed) { _, b in if editor.followRemote, let b { withAnimation(Theme.anim) { editor.selectedButton = b } } }
         .onChange(of: ctl.config.layers.count) { _, n in if editor.editingLayer >= n { editor.editingLayer = max(0, n - 1) } }
+        .onChange(of: ctl.connectedModel, initial: true) { _, m in
+            if let b = editor.selectedButton, !RemoteCanvas.spots(for: m).contains(where: { $0.b == b }) { editor.selectedButton = nil }
+        }
         .sheet(isPresented: $editor.showLayers) { LayersSheet() }
         .sheet(isPresented: $editor.showMacros) { MacrosSheet() }
         .sheet(isPresented: $editor.showDevice) { DeviceSheet() }
