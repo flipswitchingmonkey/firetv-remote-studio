@@ -3,14 +3,29 @@ import AppKit
 import FireTVCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// Created on first access: SwiftUI evaluates the App body before the delegate's launch callbacks.
-    static let controller = RemoteController()
+    /// Decided in `FireTVMain.main()` before SwiftUI (and the controller's HID monitor) starts.
+    static var launchPlan: PermissionsBootstrap.Plan = .normal
+    /// Created with `autoStart: false`: monitoring starts only after the permission bootstrap finishes.
+    static let controller = RemoteController(autoStart: false)
+    @MainActor static let permissions = PermissionsState()
+    private var terminatingDuplicate = false
 
     func applicationWillFinishLaunching(_ n: Notification) {
         // Single instance: a second copy would fight for the HID device.
         if let bid = Bundle.main.bundleIdentifier {
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: bid).filter { $0 != NSRunningApplication.current }
-            if let other = others.first { other.activate(); NSApp.terminate(nil); return }
+            if let other = others.first {
+                terminatingDuplicate = true
+                other.activate()
+                NSApp.terminate(nil)
+                return
+            }
+        }
+    }
+    func applicationDidFinishLaunching(_ n: Notification) {
+        guard !terminatingDuplicate else { return }
+        Task { @MainActor in
+            Self.permissions.runLaunchPlan(Self.launchPlan, controller: Self.controller)
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
@@ -23,6 +38,21 @@ enum FireTVMain {
     static func main() {
         // Must run before SwiftUI/Bundle resolves Localizable.strings.
         LanguageManager.applyStoredLanguage()
+        // Avoid running TCC bootstrap from a duplicate copy before AppDelegate terminates it.
+        let hasOtherInstance = Bundle.main.bundleIdentifier.map { bid in
+            !NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+                .filter { $0 != NSRunningApplication.current }.isEmpty
+        } ?? false
+        if hasOtherInstance {
+            AppDelegate.launchPlan = .normal
+            FireTVRemoteApp.main()
+            return
+        }
+        // Must run before SwiftUI creates RemoteController: stale TCC records are cleared and the app relaunches
+        // so the fresh process can register this build's signature.
+        let plan = PermissionsBootstrap.prepareAtLaunch()
+        if plan == .exiting { exit(0) }
+        AppDelegate.launchPlan = plan
         FireTVRemoteApp.main()
     }
 }
@@ -36,6 +66,7 @@ struct FireTVRemoteApp: App {
         WindowGroup("Fire TV Remote Studio", id: "main") {
             MainView()
                 .environmentObject(AppDelegate.controller)
+                .environmentObject(AppDelegate.permissions)
                 .environmentObject(editor)
                 .preferredColorScheme(editor.appearance.scheme)
                 .tint(Theme.accent)
@@ -46,6 +77,7 @@ struct FireTVRemoteApp: App {
         Settings {
             SettingsView()
                 .environmentObject(AppDelegate.controller)
+                .environmentObject(AppDelegate.permissions)
                 .environmentObject(editor)
                 .preferredColorScheme(editor.appearance.scheme)
                 .tint(Theme.accent)

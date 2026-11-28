@@ -6,6 +6,7 @@ import FireTVCore
 /// Single-window editor: top bar (device + layers) / remote canvas / inspector.
 struct MainView: View {
     @EnvironmentObject var ctl: RemoteController
+    @EnvironmentObject var permissions: PermissionsState
     @EnvironmentObject var editor: EditorState
 
     var body: some View {
@@ -32,6 +33,7 @@ struct MainView: View {
         .sheet(isPresented: $editor.showLayers) { LayersSheet() }
         .sheet(isPresented: $editor.showMacros) { MacrosSheet() }
         .sheet(isPresented: $editor.showDevice) { DeviceSheet() }
+        .sheet(isPresented: $permissions.showSheet) { PermissionsSheet() }
     }
 }
 

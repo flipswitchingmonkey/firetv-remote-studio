@@ -267,13 +267,11 @@ struct DeviceSheet: View {
 
 struct SettingsView: View {
     @EnvironmentObject var ctl: RemoteController
+    @EnvironmentObject var permissions: PermissionsState
     @EnvironmentObject var editor: EditorState
     @State private var loginItem = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var confirmReset = false
-    @State private var axTrusted = ActionExecutor.accessibilityTrusted
-    @State private var imAccess = HIDMonitor.inputMonitoringAccess
-    @State private var imCheckedAt: Date?
     @State private var language = LanguageManager.current
     @State private var showLanguageRestart = false
     var body: some View {
@@ -312,23 +310,41 @@ struct SettingsView: View {
             Section("Permissions") {
                 LabeledContent {
                     HStack {
-                        Button("Request permission") { HIDMonitor.requestInputMonitoringAccess(); refreshInputMonitoring() }
-                        Button("System Settings") { openInputMonitoringSettings() }
-                        Button("Re-check") { refreshInputMonitoring() }
+                        if permissions.inputMonitoring == .unknown {
+                            Button("Request permission") { permissions.request(.inputMonitoring, controller: ctl) }
+                        }
+                        Button("System Settings") { AppPermission.inputMonitoring.openSettings() }
+                        Button("Re-check") { permissions.refresh(controller: ctl) }
                     }
                 } label: {
                     Label(inputMonitoringLabel, systemImage: inputMonitoringIcon)
                         .foregroundStyle(inputMonitoringColor)
                 }
-                Text("macOS applies Input Monitoring changes only after the app is restarted. After enabling Fire TV Remote Studio in System Settings, quit and reopen the app. A build signed ad-hoc loses the grant on every rebuild; remove it with − in the list and add it again, or sign with a stable identity.")
+                Text("macOS applies Input Monitoring changes only after the app is restarted. After enabling Fire TV Remote Studio in System Settings, quit and reopen the app. A build signed ad-hoc loses the grant on every rebuild; the app removes the stale entry and asks again on the next start, or use Reset & re-add.")
                     .font(Theme.caption).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
-                if let imCheckedAt {
-                    Text("Last checked \(imCheckedAt.formatted(date: .omitted, time: .standard))")
+                if let checkedAt = permissions.lastCheckedAt {
+                    Text("Last checked \(checkedAt.formatted(date: .omitted, time: .standard))")
                         .font(Theme.caption).foregroundStyle(Theme.text3)
                 }
                 LabeledContent {
-                    HStack { Button("Request permission") { ActionExecutor.promptAccessibility(); axTrusted = ActionExecutor.accessibilityTrusted }; Button("Re-check") { axTrusted = ActionExecutor.accessibilityTrusted } }
-                } label: { Label(axTrusted ? String(localized: "Accessibility - Allowed") : String(localized: "Accessibility - Not allowed (required to send keys)"), systemImage: axTrusted ? "checkmark.circle.fill" : "xmark.circle").foregroundStyle(axTrusted ? Theme.success : Theme.warning) }
+                    HStack {
+                        if !permissions.accessibilityTrusted {
+                            Button("Request permission") { permissions.request(.accessibility, controller: ctl) }
+                        }
+                        Button("System Settings") { AppPermission.accessibility.openSettings() }
+                        Button("Re-check") { permissions.refresh(controller: ctl) }
+                    }
+                } label: { Label(permissions.accessibilityTrusted ? String(localized: "Device Control and Data Access - Allowed") : String(localized: "Device Control and Data Access - Not allowed (required to send keys)"), systemImage: permissions.accessibilityTrusted ? "checkmark.circle.fill" : "xmark.circle").foregroundStyle(permissions.accessibilityTrusted ? Theme.success : Theme.warning) }
+                HStack {
+                    Text("Removes the app's old entries from both lists and re-adds the current build.")
+                        .font(Theme.caption).foregroundStyle(Theme.text3)
+                    Spacer()
+                    if permissions.inputMonitoring != .granted {
+                        Button("Quit & Reopen") { relaunchApp() }
+                    }
+                    Button("Reset & re-add") { permissions.resetAndRelaunch(controller: ctl) }
+                        .disabled(permissions.allGranted)
+                }
             }
             Section("Config data") {
                 LabeledContent("Files") {
@@ -350,44 +366,37 @@ struct SettingsView: View {
             Button("Restart Now") { relaunchApp() }
             Button("Later", role: .cancel) {}
         } message: { Text("The display language changes after the app restarts.") }
+        .onAppear {
+            permissions.refresh(controller: ctl)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh(controller: ctl)
+        }
     }
 
     private var inputMonitoringLabel: String {
-        switch imAccess {
+        switch permissions.inputMonitoring {
         case .granted: return String(localized: "Input monitoring: allowed")
         case .denied: return String(localized: "Input monitoring: denied (required to read remote)")
         case .unknown: return String(localized: "Input monitoring: not determined")
         }
     }
     private var inputMonitoringIcon: String {
-        switch imAccess {
+        switch permissions.inputMonitoring {
         case .granted: return "checkmark.circle.fill"
         case .denied: return "xmark.circle.fill"
         case .unknown: return "questionmark.circle.fill"
         }
     }
     private var inputMonitoringColor: Color {
-        switch imAccess {
+        switch permissions.inputMonitoring {
         case .granted: return Theme.success
         case .denied: return Theme.danger
         case .unknown: return Theme.warning
         }
     }
-    private func refreshInputMonitoring() {
-        imAccess = HIDMonitor.inputMonitoringAccess
-        imCheckedAt = Date()
-    }
-    private func openInputMonitoringSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-    }
     private func relaunchApp() {
-        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
-        let path = Bundle.main.bundleURL.path
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "sleep 1.0; /usr/bin/open -n \"\(path)\""]
-        try? p.run()
-        NSApp.terminate(nil)
+        _ = AppPermission.relaunchSelf()
     }
 }
 

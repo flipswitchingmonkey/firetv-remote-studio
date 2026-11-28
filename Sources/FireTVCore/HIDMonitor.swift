@@ -63,10 +63,12 @@ public final class HIDMonitor {
 
     public func start() {
         guard !isRunning else { return }
-        let access = Self.inputMonitoringAccess
-        if access != .granted {
-            onEvent(.log(String(localized: "Input monitoring: \(access.rawValue) — requesting system dialog. Quit and reopen after granting.")))
-            Self.requestInputMonitoringAccess()
+        // Never touch the IOHIDManager without a granted decision. Opening a device while TCC still has an
+        // unknown or stale record makes macOS record a denial instead of letting the user add this build.
+        guard Self.inputMonitoringAccess == .granted else {
+            status = .blocked(String(localized: "Input Monitoring permission is off. Enable Fire TV Remote Studio in System Settings > Privacy & Security > Input Monitoring, then quit and reopen."))
+            onEvent(.log(String(localized: "Not monitoring: Input Monitoring permission is not granted")))
+            return
         }
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let matches: [[String: Int]] = Self.productIDs.map {

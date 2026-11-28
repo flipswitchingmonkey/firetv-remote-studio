@@ -57,7 +57,8 @@ public final class RemoteController: ObservableObject {
 
     public init(store: ConfigStore = ConfigStore(url: ConfigStore.defaultURL),
                 monitor: HIDMonitor = HIDMonitor(),
-                shortcuts: ShortcutsService = ShortcutsService()) {
+                shortcuts: ShortcutsService = ShortcutsService(),
+                autoStart: Bool = true) {
         self.store = store
         self.monitor = monitor
         self.shortcuts = shortcuts
@@ -92,7 +93,7 @@ public final class RemoteController: ObservableObject {
             if self.micEnabled { self.micState = state == .active ? .listening : (state == .draining ? .draining : .ready) }
         }
         if micEnabled { mic.prepare(); micState = .ready }
-        if config.ui.monitoringEnabled { startSource() }
+        if autoStart, config.ui.monitoringEnabled { startSource() }
     }
 
     public func setMicEnabled(_ on: Bool) {
@@ -158,6 +159,22 @@ public final class RemoteController: ObservableObject {
         if config.ui.monitoringEnabled { stopSource(); startSource() }
     }
     public var isMonitoring: Bool { monitor.isRunning || helper.isRunning }
+
+    /// Starts monitoring if enabled in settings and not already running (used when launch defers startup).
+    public func startIfEnabled() {
+        if config.ui.monitoringEnabled && !isMonitoring { startSource() }
+    }
+
+    /// Restarts monitoring when currently blocked or stopped (e.g. after permissions are granted).
+    public func retryMonitoringIfBlocked() {
+        guard config.ui.monitoringEnabled else { return }
+        if case .blocked = hidStatus {
+            stopSource()
+            startSource()
+        } else if !isMonitoring {
+            startSource()
+        }
+    }
 
     /// The connected remote's model, in normal or exclusive mode.
     public var connectedModel: FireTVRemoteModel? {

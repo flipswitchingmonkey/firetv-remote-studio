@@ -370,5 +370,136 @@ do {
     try? FileManager.default.removeItem(at: tmp)
 }
 
+// MARK: 8. Permissions bootstrap ordering invariants
+section("permissions bootstrap")
+do {
+    // 1. Both granted -> normal, remember build
+    let d1 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .granted },
+        accessibilityTrusted: { true }
+    )
+    expect(d1 == .normal(rememberBuild: true), "both granted -> normal(rememberBuild: true)")
+
+    // 2. Fresh install (imAccess == .unknown) -> reregister both without calling accessibilityTrusted
+    var axCalled = false
+    let d2 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: nil,
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .unknown },
+        accessibilityTrusted: { axCalled = true; return false }
+    )
+    expect(d2 == .reregister([.inputMonitoring, .accessibility], rememberBuild: true), "fresh install -> reregister both")
+    expect(!axCalled, "fresh install never calls accessibilityTrusted before Input Monitoring")
+
+    // 3. Ad-hoc rebuild (imAccess == .denied, changed fingerprint, ad-hoc) -> resetAndRelaunch both without calling accessibilityTrusted
+    axCalled = false
+    let d3 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .denied },
+        accessibilityTrusted: { axCalled = true; return false }
+    )
+    expect(d3 == .resetAndRelaunch([.inputMonitoring, .accessibility], waitBeforeAccessibilityReset: false), "ad-hoc rebuild -> resetAndRelaunch both")
+    expect(!axCalled, "ad-hoc rebuild never calls accessibilityTrusted before reset")
+
+    // 4. Relaunch after reset (pendingReregister reversed) -> reregister ordered, neither TCC check called
+    var imCalled = false
+    axCalled = false
+    let d4 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [.accessibility, .inputMonitoring],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { imCalled = true; return .denied },
+        accessibilityTrusted: { axCalled = true; return false }
+    )
+    expect(d4 == .reregister([.inputMonitoring, .accessibility], rememberBuild: true), "post-reset relaunch orders inputMonitoring first")
+    expect(!imCalled && !axCalled, "post-reset relaunch touches neither TCC check in prepareAtLaunch")
+
+    // 5. Same binary denied -> normal(rememberBuild: false) (no relaunch loop)
+    let d5 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:same",
+        currentFingerprint: "v2:same",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .denied },
+        accessibilityTrusted: { false }
+    )
+    expect(d5 == .normal(rememberBuild: false), "same binary denied -> no relaunch loop")
+
+    // 6. Developer ID rebuild with valid Accessibility -> reset only Input Monitoring
+    let d6 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: false,
+        inputMonitoringAccess: { .denied },
+        accessibilityTrusted: { true }
+    )
+    expect(d6 == .resetAndRelaunch([.inputMonitoring], waitBeforeAccessibilityReset: false), "non-adhoc with valid AX -> reset only Input Monitoring")
+
+    // 7. Developer ID rebuild with both missing -> reset both with waitBeforeAccessibilityReset
+    let d7 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: false,
+        inputMonitoringAccess: { .denied },
+        accessibilityTrusted: { false }
+    )
+    expect(d7 == .resetAndRelaunch([.inputMonitoring, .accessibility], waitBeforeAccessibilityReset: true), "non-adhoc with both missing -> reset both with AX wait")
+
+    // 8. Input Monitoring granted, Accessibility missing after rebuild -> reset Accessibility with wait
+    let d8 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .granted },
+        accessibilityTrusted: { false }
+    )
+    expect(d8 == .resetAndRelaunch([.accessibility], waitBeforeAccessibilityReset: true), "IM granted, AX missing after rebuild -> reset AX with wait")
+
+    // 9. Input Monitoring granted, Accessibility missing on same binary -> normal(rememberBuild: false)
+    let d9 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:same",
+        currentFingerprint: "v2:same",
+        isAppBundle: true,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .granted },
+        accessibilityTrusted: { false }
+    )
+    expect(d9 == .normal(rememberBuild: false), "IM granted, AX missing on same binary -> normal")
+
+    // 10. Non-bundle denied after rebuild -> reregister both in place
+    let d10 = PermissionsBootstrap.decideAtLaunch(
+        pendingReregister: [],
+        previousFingerprint: "v2:old",
+        currentFingerprint: "v2:new",
+        isAppBundle: false,
+        isAdHocSigned: true,
+        inputMonitoringAccess: { .denied },
+        accessibilityTrusted: { false }
+    )
+    expect(d10 == .reregister([.inputMonitoring, .accessibility], rememberBuild: true), "non-bundle denied after rebuild -> reregister both")
+}
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
